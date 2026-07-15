@@ -42,6 +42,20 @@ tool = PlivoSendMessageTool(
 
 The tool returns the Plivo message UUID on success. Numbers use E.164 format.
 
+## Placing a call
+
+`PlivoMakeCallTool` places a phone call. The call is answered using an Answer URL that returns Plivo XML, so set `PLIVO_ANSWER_URL` in addition to the credentials above (or pass `answer_url` to the tool).
+
+```python
+from langchain_plivo import PlivoMakeCallTool
+
+tool = PlivoMakeCallTool()
+
+tool.invoke({"to": "+14155551234", "message": "Your monitor is down."})
+```
+
+When `message` is provided it is added to the Answer URL as a `message` query parameter, so the Answer XML can read it out. The tool returns the Plivo request UUID on success.
+
 ## Development
 
 ```bash
