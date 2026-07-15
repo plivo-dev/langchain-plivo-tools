@@ -1,0 +1,80 @@
+"""Tool for sending SMS text messages through Plivo."""
+
+from __future__ import annotations
+
+import os
+from typing import Any
+
+from langchain_core.callbacks import CallbackManagerForToolRun
+from langchain_core.tools import BaseTool
+from pydantic import BaseModel, Field, SecretStr
+
+
+class PlivoSendMessageInput(BaseModel):
+    """Input for the Plivo send message tool."""
+
+    body: str = Field(
+        description="The text of the message to send, up to 1600 characters."
+    )
+    to: str = Field(
+        description=(
+            "The destination phone number in E.164 format, for example +14155551234."
+        )
+    )
+
+
+class PlivoSendMessageTool(BaseTool):
+    """Send an SMS text message through Plivo.
+
+    Set the ``PLIVO_AUTH_ID``, ``PLIVO_AUTH_TOKEN`` and ``PLIVO_FROM_NUMBER``
+    environment variables, or pass ``auth_id``, ``auth_token`` and
+    ``from_number`` when constructing the tool.
+    """
+
+    name: str = "plivo_send_message"
+    description: str = (
+        "Send an SMS text message through Plivo. Provide the message body and a "
+        "destination phone number in E.164 format such as +14155551234."
+    )
+    args_schema: type[BaseModel] = PlivoSendMessageInput
+
+    auth_id: str = ""
+    auth_token: SecretStr = SecretStr("")
+    from_number: str = ""
+
+    def __init__(self, **kwargs: Any) -> None:
+        """Resolve credentials from arguments or the environment."""
+        kwargs.setdefault("auth_id", os.getenv("PLIVO_AUTH_ID", ""))
+        kwargs.setdefault("auth_token", os.getenv("PLIVO_AUTH_TOKEN", ""))
+        kwargs.setdefault("from_number", os.getenv("PLIVO_FROM_NUMBER", ""))
+        super().__init__(**kwargs)
+        missing = [
+            name
+            for name, value in (
+                ("PLIVO_AUTH_ID", self.auth_id),
+                ("PLIVO_AUTH_TOKEN", self.auth_token.get_secret_value()),
+                ("PLIVO_FROM_NUMBER", self.from_number),
+            )
+            if not value
+        ]
+        if missing:
+            raise ValueError(
+                f"Missing Plivo credentials: {', '.join(missing)}. "
+                "Set them as environment variables or pass them to the tool."
+            )
+
+    def _run(
+        self,
+        body: str,
+        to: str,
+        run_manager: CallbackManagerForToolRun | None = None,
+    ) -> str:
+        """Send the message and return the Plivo message UUID."""
+        from plivo import RestClient
+
+        client = RestClient(self.auth_id, self.auth_token.get_secret_value())
+        response = client.messages.create(src=self.from_number, dst=to, text=body)
+        message_uuid = getattr(response, "message_uuid", None)
+        if isinstance(message_uuid, list) and message_uuid:
+            return message_uuid[0]
+        raise ValueError(f"Plivo did not return a message UUID: {response}")
