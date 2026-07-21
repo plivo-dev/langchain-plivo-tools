@@ -1,8 +1,9 @@
 from unittest.mock import MagicMock, patch
 
 import pytest
+from langchain_core.tools import ToolException
 
-from langchain_plivo import PlivoSendMessageTool
+from langchain_plivo_tools import PlivoSendMessageTool
 
 
 def _clear_env(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -56,7 +57,7 @@ def test_send_raises_when_no_message_uuid(monkeypatch: pytest.MonkeyPatch) -> No
     client = MagicMock()
     client.messages.create.return_value = response
     with patch("plivo.RestClient", return_value=client):
-        with pytest.raises(ValueError, match="did not return a message UUID"):
+        with pytest.raises(ToolException, match="did not return a message UUID"):
             tool.invoke({"body": "hello", "to": "+14155551234"})
 
 
@@ -75,3 +76,32 @@ def test_send_returns_message_uuid(monkeypatch: pytest.MonkeyPatch) -> None:
     client.messages.create.assert_called_once_with(
         src="+14150000000", dst="+14155551234", text="hello"
     )
+
+
+def test_send_wraps_sdk_error_as_tool_exception(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _clear_env(monkeypatch)
+    tool = PlivoSendMessageTool(
+        auth_id="id", auth_token="secret", from_number="+14150000000"
+    )
+    client = MagicMock()
+    client.messages.create.side_effect = RuntimeError("boom")
+    with patch("plivo.RestClient", return_value=client):
+        with pytest.raises(ToolException, match="failed to send the message"):
+            tool.invoke({"body": "hello", "to": "+14155551234"})
+
+
+def test_client_is_cached_across_calls(monkeypatch: pytest.MonkeyPatch) -> None:
+    _clear_env(monkeypatch)
+    tool = PlivoSendMessageTool(
+        auth_id="id", auth_token="secret", from_number="+14150000000"
+    )
+    response = MagicMock()
+    response.message_uuid = ["uuid"]
+    client = MagicMock()
+    client.messages.create.return_value = response
+    with patch("plivo.RestClient", return_value=client) as rest_client:
+        tool.invoke({"body": "hi", "to": "+14155551234"})
+        tool.invoke({"body": "hi again", "to": "+14155551234"})
+    assert rest_client.call_count == 1

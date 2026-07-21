@@ -2,7 +2,7 @@ import os
 
 import pytest
 
-from langchain_plivo import PlivoSendMessageTool
+from langchain_plivo_tools import PlivoSendMessageTool
 
 _REQUIRED = (
     "PLIVO_AUTH_ID",

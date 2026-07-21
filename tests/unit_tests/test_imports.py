@@ -1,4 +1,4 @@
-from langchain_plivo import __all__
+from langchain_plivo_tools import __all__
 
 
 def test_all() -> None:

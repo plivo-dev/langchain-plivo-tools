@@ -12,7 +12,7 @@ integration_test:
 lint:
 	uv run ruff check .
 	uv run ruff format --check .
-	uv run mypy langchain_plivo
+	uv run mypy langchain_plivo_tools
 
 format:
 	uv run ruff format .

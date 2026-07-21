@@ -2,7 +2,7 @@
 
 from importlib import metadata
 
-from langchain_plivo.tools import (
+from langchain_plivo_tools.tools import (
     PlivoMakeCallInput,
     PlivoMakeCallTool,
     PlivoSendMessageInput,
@@ -10,7 +10,7 @@ from langchain_plivo.tools import (
 )
 
 try:
-    __version__ = metadata.version(__package__)
+    __version__ = metadata.version("langchain-plivo-tools")
 except metadata.PackageNotFoundError:
     __version__ = ""
 

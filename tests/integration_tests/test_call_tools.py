@@ -2,7 +2,7 @@ import os
 
 import pytest
 
-from langchain_plivo import PlivoMakeCallTool
+from langchain_plivo_tools import PlivoMakeCallTool
 
 _REQUIRED = (
     "PLIVO_AUTH_ID",

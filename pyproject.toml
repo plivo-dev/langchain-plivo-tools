@@ -3,21 +3,36 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "langchain-plivo"
+name = "langchain-plivo-tools"
 version = "0.1.0"
 description = "An integration package connecting Plivo and LangChain"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
-authors = [{ name = "Plivo" }]
-keywords = ["langchain", "plivo", "sms", "messaging"]
+authors = [{ name = "Plivo", email = "oss@plivo.com" }]
+keywords = ["langchain", "plivo", "sms", "messaging", "voice", "calls", "telephony"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Operating System :: OS Independent",
+    "Topic :: Communications :: Telephony",
+]
 dependencies = [
     "langchain-core>=0.3,<2",
     "plivo>=4.60,<5",
 ]
 
 [project.urls]
-"Source Code" = "https://github.com/plivo/langchain-plivo"
+Homepage = "https://github.com/sarveshpatil-plivo/langchain-plivo-tools"
+Repository = "https://github.com/sarveshpatil-plivo/langchain-plivo-tools"
+Documentation = "https://github.com/sarveshpatil-plivo/langchain-plivo-tools"
+"Bug Tracker" = "https://github.com/sarveshpatil-plivo/langchain-plivo-tools/issues"
+"Release Notes" = "https://github.com/sarveshpatil-plivo/langchain-plivo-tools/releases"
 
 [dependency-groups]
 dev = [
@@ -28,7 +43,7 @@ dev = [
 ]
 
 [tool.hatch.build.targets.wheel]
-packages = ["langchain_plivo"]
+packages = ["langchain_plivo_tools"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "D", "UP"]
