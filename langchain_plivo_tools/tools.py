@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import os
+import warnings
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from langchain_core.callbacks import CallbackManagerForToolRun
-from langchain_core.tools import BaseTool, ToolException
+from langchain_core.tools import BaseTool, BaseToolkit, ToolException
 from pydantic import BaseModel, Field, PrivateAttr, SecretStr
 
 if TYPE_CHECKING:
@@ -27,7 +28,7 @@ class PlivoSendMessageInput(BaseModel):
     )
 
 
-class PlivoSendMessageTool(BaseTool):
+class PlivoSendMessage(BaseTool):
     """Send an SMS text message through Plivo.
 
     Set the ``PLIVO_AUTH_ID``, ``PLIVO_AUTH_TOKEN`` and ``PLIVO_FROM_NUMBER``
@@ -119,7 +120,7 @@ class PlivoMakeCallInput(BaseModel):
     )
 
 
-class PlivoMakeCallTool(BaseTool):
+class PlivoMakeCall(BaseTool):
     """Place a phone call through Plivo.
 
     The call is answered using an Answer URL that returns Plivo XML. Set the
@@ -219,3 +220,74 @@ class PlivoMakeCallTool(BaseTool):
             "Plivo did not return a request UUID "
             f"(api_id={getattr(response, 'api_id', None)})."
         )
+
+
+class PlivoToolkit(BaseToolkit):
+    """Every Plivo tool the current configuration supports.
+
+    Convenience for handing an agent all of the Plivo tools at once rather
+    than constructing each one by hand. The tools remain usable on their own
+    and behave identically either way.
+
+    Each tool resolves its own credentials from the environment, so a toolkit
+    built with no arguments matches what the individual tools would do.
+    Anything passed here is forwarded to every tool that accepts it.
+
+    A tool whose configuration is incomplete is left out instead of raising,
+    because ``PlivoMakeCall`` needs an Answer URL that an account using SMS
+    alone has no reason to set. Every omission is reported through a warning
+    naming the missing setting, so a tool absent from an agent stays
+    traceable. Nothing being configurable is an error rather than a warning.
+    """
+
+    auth_id: str | None = None
+    auth_token: SecretStr | None = None
+    from_number: str | None = None
+    answer_url: str | None = None
+    answer_method: str | None = None
+
+    def _shared_kwargs(self) -> dict[str, Any]:
+        """Return only the settings supplied here.
+
+        An empty string is a real value to a tool constructor and would
+        suppress its environment fallback, so an unset field is omitted
+        entirely rather than passed through.
+        """
+        pairs = (
+            ("auth_id", self.auth_id),
+            ("auth_token", self.auth_token),
+            ("from_number", self.from_number),
+        )
+        return {name: value for name, value in pairs if value is not None}
+
+    def get_tools(self) -> list[BaseTool]:
+        """Build the configured tools, reporting any that were left out."""
+        shared = self._shared_kwargs()
+        call_kwargs = dict(shared)
+        if self.answer_url is not None:
+            call_kwargs["answer_url"] = self.answer_url
+        if self.answer_method is not None:
+            call_kwargs["answer_method"] = self.answer_method
+
+        tools: list[BaseTool] = []
+        omitted: list[str] = []
+
+        try:
+            tools.append(PlivoSendMessage(**shared))
+        except ValueError as exc:
+            omitted.append(f"PlivoSendMessage ({exc})")
+
+        try:
+            tools.append(PlivoMakeCall(**call_kwargs))
+        except ValueError as exc:
+            omitted.append(f"PlivoMakeCall ({exc})")
+
+        if not tools:
+            raise ValueError("No Plivo tool could be configured. " + " ".join(omitted))
+        if omitted:
+            warnings.warn(
+                "Some Plivo tools are missing from the toolkit. " + " ".join(omitted),
+                UserWarning,
+                stacklevel=2,
+            )
+        return tools

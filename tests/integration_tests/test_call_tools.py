@@ -2,7 +2,7 @@ import os
 
 import pytest
 
-from langchain_plivo_tools import PlivoMakeCallTool
+from langchain_plivo_tools import PlivoMakeCall
 
 _REQUIRED = (
     "PLIVO_AUTH_ID",
@@ -18,6 +18,6 @@ _REQUIRED = (
     reason="Plivo credentials, answer URL or destination number not set",
 )
 def test_make_call_live() -> None:
-    tool = PlivoMakeCallTool()
+    tool = PlivoMakeCall()
     result = tool.invoke({"to": os.environ["PLIVO_TO_NUMBER"]})
     assert result

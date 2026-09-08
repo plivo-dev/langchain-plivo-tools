@@ -2,7 +2,7 @@ import os
 
 import pytest
 
-from langchain_plivo_tools import PlivoSendMessageTool
+from langchain_plivo_tools import PlivoSendMessage
 
 _REQUIRED = (
     "PLIVO_AUTH_ID",
@@ -17,7 +17,7 @@ _REQUIRED = (
     reason="Plivo credentials or destination number not set",
 )
 def test_send_message_live() -> None:
-    tool = PlivoSendMessageTool()
+    tool = PlivoSendMessage()
     result = tool.invoke(
         {
             "body": "langchain-plivo integration test",

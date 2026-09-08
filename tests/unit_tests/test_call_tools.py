@@ -3,7 +3,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from langchain_core.tools import ToolException
 
-from langchain_plivo_tools import PlivoMakeCallTool
+from langchain_plivo_tools import PlivoMakeCall
 
 
 def _clear_env(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -17,7 +17,7 @@ def _clear_env(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(name, raising=False)
 
 
-def _tool(**overrides: object) -> PlivoMakeCallTool:
+def _tool(**overrides: object) -> PlivoMakeCall:
     kwargs: dict[str, object] = {
         "auth_id": "id",
         "auth_token": "secret",
@@ -25,19 +25,19 @@ def _tool(**overrides: object) -> PlivoMakeCallTool:
         "answer_url": "https://example.com/answer.xml",
     }
     kwargs.update(overrides)
-    return PlivoMakeCallTool(**kwargs)
+    return PlivoMakeCall(**kwargs)
 
 
 def test_missing_settings_raises(monkeypatch: pytest.MonkeyPatch) -> None:
     _clear_env(monkeypatch)
     with pytest.raises(ValueError):
-        PlivoMakeCallTool()
+        PlivoMakeCall()
 
 
 def test_answer_url_missing_raises(monkeypatch: pytest.MonkeyPatch) -> None:
     _clear_env(monkeypatch)
     with pytest.raises(ValueError, match="PLIVO_ANSWER_URL"):
-        PlivoMakeCallTool(auth_id="id", auth_token="secret", from_number="+14150000000")
+        PlivoMakeCall(auth_id="id", auth_token="secret", from_number="+14150000000")
 
 
 def test_make_call_returns_request_uuid(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -160,7 +160,7 @@ def test_answer_method_overridable_to_post(monkeypatch: pytest.MonkeyPatch) -> N
 def test_answer_method_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
     _clear_env(monkeypatch)
     monkeypatch.setenv("PLIVO_ANSWER_METHOD", "POST")
-    tool = PlivoMakeCallTool(
+    tool = PlivoMakeCall(
         auth_id="id",
         auth_token="secret",
         from_number="+14150000000",
