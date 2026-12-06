@@ -1,9 +1,11 @@
 from unittest.mock import MagicMock, patch
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from langchain_core.tools import ToolException
 
 from langchain_plivo_tools import PlivoMakeCall
+from langchain_plivo_tools.tools import DEFAULT_ANSWER_URL
 
 
 def _clear_env(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -34,10 +36,65 @@ def test_missing_settings_raises(monkeypatch: pytest.MonkeyPatch) -> None:
         PlivoMakeCall()
 
 
-def test_answer_url_missing_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+def _hosted_tool() -> PlivoMakeCall:
+    return PlivoMakeCall(auth_id="id", auth_token="secret", from_number="+14150000000")
+
+
+def _xml_param(url: str) -> str:
+    parts = urlsplit(url)
+    assert f"{parts.scheme}://{parts.netloc}{parts.path}" == DEFAULT_ANSWER_URL
+    return parse_qs(parts.query)["xml"][0]
+
+
+def test_answer_url_defaults_to_hosted_url(monkeypatch: pytest.MonkeyPatch) -> None:
     _clear_env(monkeypatch)
-    with pytest.raises(ValueError, match="PLIVO_ANSWER_URL"):
-        PlivoMakeCall(auth_id="id", auth_token="secret", from_number="+14150000000")
+    assert _hosted_tool().answer_url == DEFAULT_ANSWER_URL
+
+
+def test_empty_answer_url_env_uses_hosted_url(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _clear_env(monkeypatch)
+    monkeypatch.setenv("PLIVO_ANSWER_URL", "")
+    assert _hosted_tool().answer_url == DEFAULT_ANSWER_URL
+
+
+def test_hosted_url_passes_xml_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
+    _clear_env(monkeypatch)
+    tool = _hosted_tool()
+    response = MagicMock()
+    response.request_uuid = "abc"
+    client = MagicMock()
+    client.calls.create.return_value = response
+    xml = '<Speak voice="WOMAN">Monitor is down.</Speak><Wait length="1"/>'
+    with patch("plivo.RestClient", return_value=client):
+        tool.invoke({"to": "+14155551234", "xml": xml})
+    assert _xml_param(client.calls.create.call_args.kwargs["answer_url"]) == xml
+
+
+def test_hosted_url_keeps_response_root(monkeypatch: pytest.MonkeyPatch) -> None:
+    _clear_env(monkeypatch)
+    xml = "<Response><Speak>Hello</Speak></Response>"
+    assert _xml_param(_hosted_tool()._answer_url_with_xml(xml)) == xml
+
+
+@pytest.mark.parametrize("xml", [None, "", "   "])
+def test_hosted_url_without_xml_raises(
+    monkeypatch: pytest.MonkeyPatch, xml: str | None
+) -> None:
+    _clear_env(monkeypatch)
+    client = MagicMock()
+    args = {"to": "+14155551234"} if xml is None else {"to": "+14155551234", "xml": xml}
+    with patch("plivo.RestClient", return_value=client):
+        with pytest.raises(ToolException, match="Plivo XML to run"):
+            _hosted_tool().invoke(args)
+    client.calls.create.assert_not_called()
+
+
+def test_hosted_url_rejects_too_long_xml(monkeypatch: pytest.MonkeyPatch) -> None:
+    _clear_env(monkeypatch)
+    with pytest.raises(ToolException, match="too long"):
+        _hosted_tool()._answer_url_with_xml("<Speak>" + "x" * 8000 + "</Speak>")
 
 
 def test_make_call_returns_request_uuid(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -58,7 +115,7 @@ def test_make_call_returns_request_uuid(monkeypatch: pytest.MonkeyPatch) -> None
     )
 
 
-def test_message_appended_to_answer_url(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_xml_appended_to_answer_url(monkeypatch: pytest.MonkeyPatch) -> None:
     _clear_env(monkeypatch)
     tool = _tool()
     response = MagicMock()
@@ -66,9 +123,10 @@ def test_message_appended_to_answer_url(monkeypatch: pytest.MonkeyPatch) -> None
     client = MagicMock()
     client.calls.create.return_value = response
     with patch("plivo.RestClient", return_value=client):
-        tool.invoke({"to": "+14155551234", "message": "monitor is down"})
+        tool.invoke({"to": "+14155551234", "xml": "<Speak>Hi</Speak>"})
     called_url = client.calls.create.call_args.kwargs["answer_url"]
-    assert "message=monitor+is+down" in called_url
+    assert parse_qs(urlsplit(called_url).query)["xml"] == ["<Speak>Hi</Speak>"]
+    assert "message=" not in called_url
 
 
 def test_make_call_raises_when_no_request_uuid(
@@ -102,20 +160,18 @@ def test_answer_url_merges_existing_query_params(
 ) -> None:
     _clear_env(monkeypatch)
     tool = _tool(answer_url="https://example.com/answer.xml?lang=en&voice=Polly")
-    result = tool._answer_url_with_message("hello there")
-    assert "lang=en" in result
-    assert "voice=Polly" in result
-    assert "message=hello+there" in result
+    result = tool._answer_url_with_xml("<Speak>Hi</Speak>")
+    query = parse_qs(urlsplit(result).query)
+    assert query == {"lang": ["en"], "voice": ["Polly"], "xml": ["<Speak>Hi</Speak>"]}
 
 
-def test_answer_url_unchanged_when_message_none(
+def test_answer_url_unchanged_when_xml_none(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _clear_env(monkeypatch)
     tool = _tool(answer_url="https://example.com/answer.xml?lang=en")
-    result = tool._answer_url_with_message(None)
+    result = tool._answer_url_with_xml(None)
     assert result == "https://example.com/answer.xml?lang=en"
-    assert "message=" not in result
 
 
 def test_non_str_request_uuid_is_coerced(monkeypatch: pytest.MonkeyPatch) -> None:

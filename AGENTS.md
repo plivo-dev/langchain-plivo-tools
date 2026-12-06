@@ -28,23 +28,27 @@ upgrade. Leave it alone.
 
 ## The toolkit omits rather than raises
 
-`PlivoMakeCall.__init__` raises when `PLIVO_ANSWER_URL` is unset, so a toolkit
-that eagerly built both tools would fail for any account using SMS alone, which
-is the common case. `get_tools` therefore catches `ValueError` per tool, warns
-naming the missing setting, and raises only when no tool at all could be built.
+`get_tools` catches `ValueError` per tool, warns naming the missing setting, and
+raises only when no tool at all could be built.
 A toolkit field left as `None` is omitted from the forwarded kwargs, because an
 empty string reads as a real value to a tool constructor and would suppress its
 environment fallback.
 
-## The Answer URL requirement for calls
+## The Answer URL for calls
 
 Plivo does not speak text directly. When a call connects, Plivo fetches an
-Answer URL that must return Plivo XML. The caller has to host that endpoint.
-`PlivoMakeCall` appends the optional `message` argument to the Answer URL as
-a `message` query parameter, so the endpoint reads it and returns XML such as
-`<Response><Speak>{message}</Speak></Response>`. The Answer URL is fetched with
-the method in `answer_method` (default `GET`, because the text rides in the
-query string), overridable to `POST`.
+Answer URL that must return Plivo XML. By default `PlivoMakeCall` uses
+`DEFAULT_ANSWER_URL` (`https://www.plivo.com/api/answer-url`), which Plivo hosts
+and which returns the XML in its `xml` query parameter. The tool passes its
+`xml` argument there unchanged, with or without the `<Response>` root, so the
+caller hosts nothing. The tool does not build or escape XML. With the default URL
+a call without `xml`, or with `xml` over 8,000 characters, raises `ToolException`
+before any API call.
+
+When `PLIVO_ANSWER_URL` or `answer_url` is set, the tool appends `xml`, when
+given, to that URL as an `xml` query parameter instead, and the endpoint returns
+its own XML. The Answer URL is fetched with the method in `answer_method` (default
+`GET`), overridable to `POST`.
 
 ## Credentials and environment variables
 
@@ -52,7 +56,7 @@ Resolved from constructor arguments first, then the environment.
 
 - `PLIVO_AUTH_ID` and `PLIVO_AUTH_TOKEN` are the account credentials.
 - `PLIVO_FROM_NUMBER` is the Plivo number to send or call from, in E.164 format.
-- `PLIVO_ANSWER_URL` is required only for calls.
+- `PLIVO_ANSWER_URL` optionally replaces the hosted Answer URL for calls.
 - `PLIVO_ANSWER_METHOD` optionally overrides the call answer method (default `GET`).
 - `PLIVO_TO_NUMBER` is used only by the live integration tests.
 
