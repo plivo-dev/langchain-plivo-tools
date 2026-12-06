@@ -3,6 +3,25 @@
 All notable changes to this project are documented here. This project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.3.0
+
+This release breaks code that passes `message` to `PlivoMakeCall`. Pass `xml`
+instead.
+
+### Changed
+
+- `PlivoMakeCall` takes an `xml` argument, the Plivo XML to run when the call
+  is answered, in place of `message`. The `<Response>` root is optional.
+- `PlivoMakeCall` no longer needs `PLIVO_ANSWER_URL`. By default it uses the
+  Plivo-hosted Answer URL `https://www.plivo.com/api/answer-url` and passes the
+  XML there, so there is nothing to host. Without `xml`, the call tool raises
+  `ToolException`.
+- `PlivoToolkit` builds the call tool from credentials alone, so it no longer
+  leaves it out for a missing Answer URL.
+- A missing credential raises `Missing Plivo credentials` from both tools.
+- With `PLIVO_ANSWER_URL` or `answer_url` set, `xml` reaches your endpoint as an
+  `xml` query parameter. The `message` query parameter is no longer sent.
+
 ## 0.2.0
 
 ### Changed
