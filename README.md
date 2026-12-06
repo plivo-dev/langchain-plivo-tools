@@ -12,7 +12,7 @@ sends text messages and places phone calls through
 | Capability | Detail |
 |---|---|
 | Send SMS | An agent sends a text message and receives the Plivo message UUID |
-| Place calls | An agent dials a number, with optional text spoken when the call connects |
+| Place calls | An agent dials a number and runs the Plivo XML it passes when the call connects |
 | Toolkit | `PlivoToolkit` returns every tool the current configuration supports |
 | Credentials | Read from the environment or passed to the constructor, held as `SecretStr` |
 
@@ -23,7 +23,6 @@ sends text messages and places phone calls through
 | Python | 3.10 or later |
 | Plivo account | Auth ID and Auth Token from the [Plivo console](https://cx.plivo.com/?utm_source=github&utm_medium=oss&utm_campaign=langchain-plivo-tools) |
 | Plivo number | In E.164 format, enabled for SMS, voice, or both |
-| Answer URL | Required by `PlivoMakeCall` only. An endpoint returning Plivo XML, described under [The Answer URL contract](#the-answer-url-contract) |
 
 ## Installation
 
@@ -82,31 +81,29 @@ The tool returns the Plivo message UUID on success. Numbers use E.164 format.
 
 ## Make a call
 
-`PlivoMakeCall` places a phone call. Plivo answers the call by fetching an **Answer URL** that returns Plivo XML, so that endpoint has to be hosted separately. Its address goes in `PLIVO_ANSWER_URL`, alongside the credentials above, or is passed as `answer_url` to the tool.
+`PlivoMakeCall` places a phone call that runs the Plivo XML in the `xml` argument when it is answered. It needs only the credentials above.
 
 ```python
 from langchain_plivo_tools import PlivoMakeCall
 
 tool = PlivoMakeCall()
 
-tool.invoke({"to": "+14155551234", "message": "Your monitor is down."})
+tool.invoke({"to": "+14155551234", "xml": "<Speak>Your monitor is down.</Speak>"})
 ```
 
-### The Answer URL contract
+### How the call is answered
 
-When the call connects, Plivo fetches the Answer URL and expects a Plivo XML document in response. The URL is fetched with **GET** by default, because the optional `message` argument is appended to it as a `message` query parameter. The endpoint reads that parameter and returns XML that speaks it. A minimal response looks like this.
+When a call connects, Plivo fetches an **Answer URL** and runs the Plivo XML it returns. By default the tool uses `https://www.plivo.com/api/answer-url`, which Plivo hosts and which returns the XML passed in its `xml` query parameter. The tool passes the `xml` argument unchanged. The `<Response>` root is optional, because the hosted URL adds it when it is missing. Any Plivo XML works, for example a message followed by a transfer:
 
 ```xml
-<Response><Speak>{message}</Speak></Response>
+<Speak>Connecting you to support.</Speak><Dial><Number>+14155550100</Number></Dial>
 ```
 
-Invoking the tool with `message="Your monitor is down."` makes Plivo request the Answer URL with `?message=Your+monitor+is+down.`, and the endpoint returns this.
+The hosted URL rejects XML that is not well formed or uses elements Plivo does not support, and the call then fails.
 
-```xml
-<Response><Speak>Your monitor is down.</Speak></Response>
-```
+### Use your own Answer URL
 
-To receive the parameters as a POST body instead, set the answer method to `POST`, either through the environment or on the tool.
+To use your own endpoint, set `PLIVO_ANSWER_URL` or pass `answer_url`. When the `xml` argument is given, the tool adds it to that URL as an `xml` query parameter, which your endpoint can use or ignore. Your endpoint is fetched with **GET** by default. To fetch it with POST, set the answer method to `POST`, either through the environment or on the tool.
 
 ```bash
 export PLIVO_ANSWER_METHOD="POST"
@@ -127,7 +124,7 @@ Every setting reads from an environment variable, and any of them can be overrid
 | `PLIVO_AUTH_ID` | `auth_id` | both tools | Plivo account Auth ID |
 | `PLIVO_AUTH_TOKEN` | `auth_token` | both tools | Plivo account Auth Token |
 | `PLIVO_FROM_NUMBER` | `from_number` | both tools | Plivo number that sends the SMS or places the call |
-| `PLIVO_ANSWER_URL` | `answer_url` | `PlivoMakeCall` | Endpoint that returns Plivo XML when the call connects |
+| `PLIVO_ANSWER_URL` | `answer_url` | `PlivoMakeCall` | Optional. Your own endpoint that returns Plivo XML when the call connects. Defaults to the Plivo-hosted Answer URL |
 | `PLIVO_ANSWER_METHOD` | `answer_method` | `PlivoMakeCall` | HTTP method Plivo uses to fetch the Answer URL, defaults to `GET` |
 
 ## Using the tools with a LangChain agent
@@ -177,22 +174,12 @@ toolkit = PlivoToolkit(
     auth_id="your-auth-id",
     auth_token="your-auth-token",
     from_number="+14155551234",
-    answer_url="https://example.com/answer",
 )
 ```
 
 A tool whose configuration is incomplete is left out of the returned list rather
-than raising, because an account that only sends SMS has no reason to set an
-Answer URL. Each omission raises a warning naming the missing setting, so a tool
-absent from an agent stays traceable. Nothing being configurable is an error.
-
-```python
-# With credentials set but no PLIVO_ANSWER_URL:
-PlivoToolkit().get_tools()
-# UserWarning: Some Plivo tools are missing from the toolkit.
-# PlivoMakeCall (Missing Plivo settings: PLIVO_ANSWER_URL. ...)
-# -> [PlivoSendMessage()]
-```
+than raising, with a warning naming the missing setting, so a tool absent from an
+agent stays traceable. Nothing being configurable is an error.
 
 ## Security
 
@@ -202,15 +189,16 @@ PlivoToolkit().get_tools()
 - Both tools perform billable actions against a number the model supplies. No destination
   allowlist or rate limit is applied here, so those controls belong in the host application
   or in Plivo spend limits
-- The `message` argument reaches the Answer URL as a query parameter. An endpoint placing it
-  into XML has to escape it first, because unescaped input can alter the XML document
+- The call runs whatever Plivo XML the model passes, including `<Dial>` to another number.
+  The hosted Answer URL checks that the XML is valid, not what it does. Restrict the XML in
+  the host application, or use your own Answer URL, if the model should not choose the call
+  flow. With your own Answer URL, the `xml` query parameter is untrusted input
 
 ## Limitations
 
 - SMS only. MMS and WhatsApp are not covered
 - Number lookup and Verify are not included
-- `PlivoMakeCall` needs a separately hosted Answer URL, because Plivo does not speak text
-  handed straight to the call API
+- With the default Answer URL, a call needs `xml`, limited to 8,000 characters
 
 ## Development
 
@@ -220,7 +208,7 @@ make test
 make lint
 ```
 
-Integration tests place a real API call and run only when `PLIVO_AUTH_ID`, `PLIVO_AUTH_TOKEN`, `PLIVO_FROM_NUMBER` and `PLIVO_TO_NUMBER` are set. Calls also need `PLIVO_ANSWER_URL`.
+Integration tests place a real API call and run only when `PLIVO_AUTH_ID`, `PLIVO_AUTH_TOKEN`, `PLIVO_FROM_NUMBER` and `PLIVO_TO_NUMBER` are set.
 
 ```bash
 make integration_test
