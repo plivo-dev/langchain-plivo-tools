@@ -1,6 +1,9 @@
+import warnings
+
 import pytest
 
 from langchain_plivo_tools import PlivoMakeCall, PlivoSendMessage, PlivoToolkit
+from langchain_plivo_tools.tools import DEFAULT_ANSWER_URL
 
 _ALL_ENV = (
     "PLIVO_AUTH_ID",
@@ -33,17 +36,19 @@ def test_both_tools_when_fully_configured(monkeypatch: pytest.MonkeyPatch) -> No
     assert [tool.name for tool in tools] == ["plivo_send_message", "plivo_make_call"]
 
 
-def test_sms_only_config_omits_the_call_tool_with_a_warning(
+def test_credentials_alone_build_both_tools(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """An account using SMS alone has no Answer URL, so voice is left out."""
+    """Calls default to the hosted Answer URL, so no Answer URL is needed."""
     _clear_env(monkeypatch)
     _set_credentials(monkeypatch)
 
-    with pytest.warns(UserWarning, match="PLIVO_ANSWER_URL"):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
         tools = PlivoToolkit().get_tools()
 
-    assert [type(tool) for tool in tools] == [PlivoSendMessage]
+    assert [type(tool) for tool in tools] == [PlivoSendMessage, PlivoMakeCall]
+    assert tools[1].answer_url == DEFAULT_ANSWER_URL
 
 
 def test_no_configuration_raises(monkeypatch: pytest.MonkeyPatch) -> None:
