@@ -14,6 +14,13 @@ from pydantic import BaseModel, Field, PrivateAttr, SecretStr
 if TYPE_CHECKING:
     from plivo import RestClient
 
+#: Plivo-hosted Answer URL that returns the Plivo XML passed in its ``xml``
+#: query parameter. ``PlivoMakeCall`` uses it unless an Answer URL is set.
+DEFAULT_ANSWER_URL = "https://www.plivo.com/api/answer-url"
+
+# The hosted Answer URL rejects an ``xml`` parameter longer than this.
+_MAX_ANSWER_XML_CHARS = 8000
+
 
 class PlivoSendMessageInput(BaseModel):
     """Input for the Plivo send message tool."""
@@ -111,41 +118,48 @@ class PlivoMakeCallInput(BaseModel):
             "The destination phone number in E.164 format, for example +14155551234."
         )
     )
-    message: str | None = Field(
+    xml: str | None = Field(
         default=None,
         description=(
-            "Optional text to speak on the call. It is added to the Answer URL as a "
-            "message query parameter so the Answer XML can read it out."
+            "The Plivo XML to run when the call is answered, for example "
+            "<Speak>Your order has shipped.</Speak>. The <Response> root is "
+            "optional."
         ),
     )
 
 
 class PlivoMakeCall(BaseTool):
-    """Place a phone call through Plivo.
+    """Place a phone call through Plivo that runs the Plivo XML it is given.
 
-    The call is answered using an Answer URL that returns Plivo XML. Set the
-    ``PLIVO_AUTH_ID``, ``PLIVO_AUTH_TOKEN``, ``PLIVO_FROM_NUMBER`` and
-    ``PLIVO_ANSWER_URL`` environment variables, or pass ``auth_id``,
-    ``auth_token``, ``from_number`` and ``answer_url`` when constructing the tool.
+    Set the ``PLIVO_AUTH_ID``, ``PLIVO_AUTH_TOKEN`` and ``PLIVO_FROM_NUMBER``
+    environment variables, or pass ``auth_id``, ``auth_token`` and
+    ``from_number`` when constructing the tool.
+
+    By default the call uses ``DEFAULT_ANSWER_URL``, which Plivo hosts. The tool
+    passes the ``xml`` argument to it unchanged in the ``xml`` query parameter,
+    and the hosted URL validates it and returns it, wrapped in ``<Response>``
+    when that root is missing. There is nothing to host. To use your own
+    endpoint, set ``PLIVO_ANSWER_URL`` or pass ``answer_url``. The ``xml``
+    argument, when given, is then added to that URL as an ``xml`` query
+    parameter.
 
     The Answer URL is fetched with the HTTP method given by ``answer_method``
     (default ``"GET"``, also settable through the ``PLIVO_ANSWER_METHOD``
-    environment variable). GET is the default because the optional spoken text
-    is passed to the Answer URL as a ``message`` query parameter, which the
-    endpoint reads to build its Plivo XML response.
+    environment variable).
     """
 
     name: str = "plivo_make_call"
     description: str = (
         "Place a phone call through Plivo to a destination number in E.164 format "
-        "such as +14155551234. Optionally pass text to speak on the call."
+        "such as +14155551234. Pass the Plivo XML to run when it is answered, "
+        "such as <Speak>Your order has shipped.</Speak>."
     )
     args_schema: type[BaseModel] = PlivoMakeCallInput
 
     auth_id: str = ""
     auth_token: SecretStr = SecretStr("")
     from_number: str = ""
-    answer_url: str = ""
+    answer_url: str = DEFAULT_ANSWER_URL
     answer_method: str = "GET"
 
     _client: RestClient | None = PrivateAttr(default=None)
@@ -155,7 +169,9 @@ class PlivoMakeCall(BaseTool):
         kwargs.setdefault("auth_id", os.getenv("PLIVO_AUTH_ID", ""))
         kwargs.setdefault("auth_token", os.getenv("PLIVO_AUTH_TOKEN", ""))
         kwargs.setdefault("from_number", os.getenv("PLIVO_FROM_NUMBER", ""))
-        kwargs.setdefault("answer_url", os.getenv("PLIVO_ANSWER_URL", ""))
+        kwargs.setdefault(
+            "answer_url", os.getenv("PLIVO_ANSWER_URL") or DEFAULT_ANSWER_URL
+        )
         kwargs.setdefault("answer_method", os.getenv("PLIVO_ANSWER_METHOD", "GET"))
         super().__init__(**kwargs)
         missing = [
@@ -164,13 +180,12 @@ class PlivoMakeCall(BaseTool):
                 ("PLIVO_AUTH_ID", self.auth_id),
                 ("PLIVO_AUTH_TOKEN", self.auth_token.get_secret_value()),
                 ("PLIVO_FROM_NUMBER", self.from_number),
-                ("PLIVO_ANSWER_URL", self.answer_url),
             )
             if not value
         ]
         if missing:
             raise ValueError(
-                f"Missing Plivo settings: {', '.join(missing)}. "
+                f"Missing Plivo credentials: {', '.join(missing)}. "
                 "Set them as environment variables or pass them to the tool."
             )
 
@@ -186,12 +201,21 @@ class PlivoMakeCall(BaseTool):
             self._client = RestClient(self.auth_id, self.auth_token.get_secret_value())
         return self._client
 
-    def _answer_url_with_message(self, message: str | None) -> str:
-        if not message:
+    def _answer_url_with_xml(self, xml: str | None) -> str:
+        if self.answer_url == DEFAULT_ANSWER_URL:
+            if not xml or not xml.strip():
+                raise ToolException("Pass the Plivo XML to run on the call.")
+            if len(xml) > _MAX_ANSWER_XML_CHARS:
+                raise ToolException(
+                    "The XML is too long for the hosted Answer URL. "
+                    f"Keep it under {_MAX_ANSWER_XML_CHARS} characters."
+                )
+            return f"{DEFAULT_ANSWER_URL}?{urlencode({'xml': xml})}"
+        if not xml:
             return self.answer_url
         parts = urlsplit(self.answer_url)
         query = dict(parse_qsl(parts.query))
-        query["message"] = message
+        query["xml"] = xml
         return urlunsplit(
             (parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment)
         )
@@ -199,16 +223,17 @@ class PlivoMakeCall(BaseTool):
     def _run(
         self,
         to: str,
-        message: str | None = None,
+        xml: str | None = None,
         run_manager: CallbackManagerForToolRun | None = None,
     ) -> str:
         """Place the call and return the Plivo request UUID."""
+        answer_url = self._answer_url_with_xml(xml)
         client = self._get_client()
         try:
             response = client.calls.create(
                 from_=self.from_number,
                 to_=to,
-                answer_url=self._answer_url_with_message(message),
+                answer_url=answer_url,
                 answer_method=self.answer_method,
             )
         except Exception as exc:
